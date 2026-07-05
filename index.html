@@ -1,0 +1,1000 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>صيدلية مهران</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800&family=Tajawal:wght@300;400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --brand-50:#EAF7F4; --brand-100:#CFEDE6; --brand-200:#9FDBCE; --brand-400:#2E9E88;
+    --brand-500:#0F766E; --brand-600:#0B5C56; --brand-700:#084440; --brand-900:#052E2B;
+    --accent-400:#F6A93B; --accent-500:#F0940F; --accent-600:#C97706;
+    --ink:#1B2430; --cream:#FAF9F6;
+  }
+  *{ font-family:'Tajawal', Tahoma, sans-serif; }
+  .font-display{ font-family:'Cairo', Tahoma, sans-serif; }
+  body{ background:var(--cream); color:var(--ink); }
+  ::-webkit-scrollbar{ width:9px; }
+  ::-webkit-scrollbar-track{ background:#F1F5F4; }
+  ::-webkit-scrollbar-thumb{ background:var(--brand-200); border-radius:999px; }
+  .btn-primary{ background:var(--brand-500); color:#fff; border-radius:12px; padding:10px 20px; font-weight:800; font-size:14px; transition:.15s; box-shadow:0 2px 10px rgba(15,118,110,.15); }
+  .btn-primary:hover{ background:var(--brand-600); }
+  .btn-primary:disabled{ opacity:.5; cursor:not-allowed; }
+  .btn-secondary{ background:#fff; color:var(--brand-600); border:1px solid var(--brand-100); border-radius:12px; padding:10px 20px; font-weight:800; font-size:14px; transition:.15s; }
+  .btn-secondary:hover{ background:var(--brand-50); }
+  .btn-accent{ background:var(--accent-500); color:#fff; border-radius:12px; padding:10px 20px; font-weight:800; font-size:14px; transition:.15s; box-shadow:0 2px 10px rgba(240,148,15,.2); }
+  .btn-accent:hover{ background:var(--accent-600); }
+  .btn-accent:disabled{ opacity:.5; cursor:not-allowed; }
+  .input-field{ width:100%; border:1px solid var(--brand-100); background:#fff; border-radius:12px; padding:12px 14px; font-size:14px; outline:none; transition:.15s; }
+  .input-field:focus{ border-color:var(--brand-400); box-shadow:0 0 0 3px var(--brand-100); }
+  .card{ border-radius:20px; border:1px solid var(--brand-50); background:#fff; box-shadow:0 2px 10px rgba(15,118,110,.06); }
+  .badge{ border-radius:999px; padding:4px 12px; font-size:11px; font-weight:800; }
+  .fade-in{ animation:fadeIn .25s ease; }
+  @keyframes fadeIn{ from{opacity:0; transform:translateY(4px);} to{opacity:1; transform:translateY(0);} }
+  .toast{ animation:slideDown .25s ease; }
+  @keyframes slideDown{ from{opacity:0; transform:translateY(-10px);} to{opacity:1; transform:translateY(0);} }
+  .line-clamp-1{ display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden; }
+  .line-clamp-2{ display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+</style>
+</head>
+<body>
+
+<div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 items-center"></div>
+<div id="app"></div>
+
+<script>
+/* ==========================================================================
+   صيدلية مهران — تطبيق ويب حي يعمل مباشرة داخل هذه الصفحة
+   يستخدم window.storage (shared=true) كقاعدة بيانات فعلية تتزامن بين كل من
+   يفتح هذا الرابط، ويستخدم window.storage (shared=false) لجلسة كل مستخدم.
+   ========================================================================== */
+
+const ADMIN_NAME = "ممتاز";
+const ADMIN_PHONE = "01129643788";
+const CATEGORIES = ["أدوية", "عناية بالبشرة", "مستلزمات أطفال", "فيتامينات", "أخرى"];
+const STATUS_OPTIONS = ["قيد المراجعة", "قيد التجهيز", "تم الشحن", "تم التسليم", "ملغي"];
+const STATUS_COLORS = {
+  "قيد المراجعة": "background:#FFFBEB;color:#B45309;",
+  "قيد التجهيز": "background:#EFF6FF;color:#1D4ED8;",
+  "تم الشحن": "background:#F5F3FF;color:#6D28D9;",
+  "تم التسليم": "background:#F0FDF4;color:#15803D;",
+  "ملغي": "background:#FEF2F2;color:#B91C1C;"
+};
+
+let state = {
+  view: "store",           // store | login | register | product | cart | checkout | orders | admin-orders | admin-products
+  user: null,              // {name, phone, role}
+  products: [],
+  orders: [],
+  cart: [],
+  search: "",
+  category: "الكل",
+  activeProductId: null,
+  editingProductId: null,
+  loadingProducts: true,
+  syncing: false
+};
+
+function normPhone(p){ return String(p||"").trim().replace(/\s+/g,""); }
+function isAdminCreds(name, phone){ return String(name||"").trim()===ADMIN_NAME && normPhone(phone)===normPhone(ADMIN_PHONE); }
+
+/* ---------------------------- تخزين مشترك (Storage) ---------------------------- */
+// نظام تخزين احتياطي: لو التطبيق شغال جوه الشات هيستخدم window.storage الحقيقي
+// (بيتزامن بين كل الأجهزة). لو اتفتح كملف HTML لوحده (بدون window.storage)،
+// هيستخدم تخزين المتصفح (localStorage) بدل ما يفشل بصمت — يشتغل على نفس
+// الجهاز/المتصفح فقط في الحالة دي، من غير مزامنة بين الأجهزة.
+const HAS_LIVE_STORAGE = !!(window.storage && typeof window.storage.get === "function");
+
+async function storageGet(key, shared){
+  if(HAS_LIVE_STORAGE){
+    try{ return await window.storage.get(key, shared); }
+    catch(e){ return null; } // مفتاح غير موجود يرمي خطأ حسب توثيق الأداة
+  }
+  try{
+    const raw = localStorage.getItem((shared?"shared_":"local_")+key);
+    return raw ? { key, value: raw, shared } : null;
+  }catch(e){ return null; }
+}
+async function storageSet(key, value, shared){
+  if(HAS_LIVE_STORAGE){
+    try{ return await window.storage.set(key, value, shared); }
+    catch(e){ console.error("storage.set failed", e); throw new Error("تعذر حفظ البيانات، حاول مرة أخرى."); }
+  }
+  try{
+    localStorage.setItem((shared?"shared_":"local_")+key, value);
+    return { key, value, shared };
+  }catch(e){ throw new Error("تعذر حفظ البيانات في هذا المتصفح."); }
+}
+async function storageDelete(key, shared){
+  if(HAS_LIVE_STORAGE){
+    try{ return await window.storage.delete(key, shared); }catch(e){ return null; }
+  }
+  try{ localStorage.removeItem((shared?"shared_":"local_")+key); }catch(e){}
+}
+
+async function loadProducts(){
+  try{
+    const res = await storageGet("products", true);
+    state.products = res ? JSON.parse(res.value) : [];
+  }catch(e){ state.products = []; }
+  state.loadingProducts = false;
+}
+async function saveProducts(){
+  await storageSet("products", JSON.stringify(state.products), true);
+}
+async function loadOrders(){
+  try{
+    const res = await storageGet("orders", true);
+    state.orders = res ? JSON.parse(res.value) : [];
+  }catch(e){ state.orders = []; }
+}
+async function saveOrders(){
+  await storageSet("orders", JSON.stringify(state.orders), true);
+}
+async function loadUsers(){
+  try{
+    const res = await storageGet("users", true);
+    return res ? JSON.parse(res.value) : {};
+  }catch(e){ return {}; }
+}
+async function saveUsers(users){
+  await storageSet("users", JSON.stringify(users), true);
+}
+
+/* مزامنة دورية: أي تعديل من جهاز تاني هيظهر هنا خلال ثوانٍ */
+async function pollSync(){
+  const beforeP = JSON.stringify(state.products);
+  const beforeO = JSON.stringify(state.orders);
+  await loadProducts();
+  await loadOrders();
+  if(JSON.stringify(state.products)!==beforeP || JSON.stringify(state.orders)!==beforeO){
+    render();
+  }
+}
+setInterval(pollSync, 3500);
+
+/* ---------------------------- Toast ---------------------------- */
+function toast(msg, type="success"){
+  const c = document.getElementById("toast-container");
+  const el = document.createElement("div");
+  el.className = "toast card px-4 py-3 text-sm font-bold";
+  el.style.cssText += type==="error" ? "background:#B91C1C;color:#fff;border:none;" : "background:var(--brand-500);color:#fff;border:none;";
+  el.textContent = msg;
+  c.appendChild(el);
+  setTimeout(()=>{ el.style.opacity="0"; el.style.transition="opacity .3s"; setTimeout(()=>el.remove(),300); }, 2600);
+}
+
+/* ---------------------------- Auth ---------------------------- */
+async function registerUser(name, phone){
+  const cleanName = String(name||"").trim();
+  const cleanPhone = normPhone(phone);
+  if(!cleanName || !cleanPhone) throw new Error("الرجاء إدخال الاسم ورقم الهاتف كاملين.");
+  if(!/^01[0-9]{9}$/.test(cleanPhone)) throw new Error("رقم الهاتف غير صحيح، تأكد من إدخال رقم مصري صحيح.");
+
+  const role = isAdminCreds(cleanName, cleanPhone) ? "admin" : "user";
+  const userRecord = { name: cleanName, phone: cleanPhone, role };
+
+  // بيانات المدير: تسجيل دخول فوري مضمون حتى لو فشل حفظ/قراءة التخزين المشترك لأي سبب
+  if(role === "admin"){
+    try{
+      const users = await loadUsers();
+      users[cleanPhone] = userRecord;
+      await saveUsers(users);
+    }catch(e){ /* تجاهل: تسجيل دخول المدير لا يعتمد على نجاح الحفظ */ }
+    return userRecord;
+  }
+
+  const users = await loadUsers();
+  if(users[cleanPhone]) throw new Error("هذا الرقم مسجل بالفعل، يرجى تسجيل الدخول بدلاً من ذلك.");
+  users[cleanPhone] = userRecord;
+  await saveUsers(users);
+  return userRecord;
+}
+async function loginUser(name, phone){
+  const cleanName = String(name||"").trim();
+  const cleanPhone = normPhone(phone);
+  if(!cleanName || !cleanPhone) throw new Error("الرجاء إدخال الاسم ورقم الهاتف كاملين.");
+
+  // بيانات المدير: دخول مضمون دائماً بغض النظر عن حالة التخزين (يحل مشكلة "مش راضي يدخل")
+  if(isAdminCreds(cleanName, cleanPhone)){
+    const adminRecord = { name: ADMIN_NAME, phone: normPhone(ADMIN_PHONE), role: "admin" };
+    try{
+      const users = await loadUsers();
+      users[adminRecord.phone] = adminRecord;
+      await saveUsers(users);
+    }catch(e){ /* تجاهل أي خطأ تخزين، تسجيل دخول المدير يعمل دائماً */ }
+    return adminRecord;
+  }
+
+  const users = await loadUsers();
+  const u = users[cleanPhone];
+  if(!u) throw new Error("لا يوجد حساب بهذا الرقم، يرجى إنشاء حساب جديد أولاً.");
+  if(u.name !== cleanName) throw new Error("الاسم لا يطابق رقم الهاتف المسجل.");
+  return u;
+}
+async function persistSession(){
+  if(state.user){
+    try{ await storageSet("session", JSON.stringify(state.user), false); }catch(e){}
+  }else{
+    await storageDelete("session", false);
+  }
+}
+async function restoreSession(){
+  try{
+    const res = await storageGet("session", false);
+    if(res) state.user = JSON.parse(res.value);
+  }catch(e){}
+}
+
+/* ---------------------------- Cart ---------------------------- */
+function addToCart(product, qty=1){
+  const existing = state.cart.find(i=>i.id===product.id);
+  if(existing){
+    existing.qty = Math.min(existing.qty + qty, product.stock ?? 999);
+  }else{
+    state.cart.push({ id: product.id, name: product.name, price: product.price, image: product.image, stock: product.stock, qty });
+  }
+}
+function cartTotal(){ return state.cart.reduce((s,i)=>s+i.price*i.qty,0); }
+function cartCount(){ return state.cart.reduce((s,i)=>s+i.qty,0); }
+
+/* ---------------------------- Helpers ---------------------------- */
+function esc(str){
+  return String(str??"").replace(/[&<>"']/g, m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));
+}
+function go(view){ state.view = view; window.scrollTo({top:0,behavior:"smooth"}); render(); }
+
+/* ============================== RENDER ============================== */
+function render(){
+  const app = document.getElementById("app");
+  app.innerHTML = `
+    ${renderNavbar()}
+    ${HAS_LIVE_STORAGE ? "" : `
+      <div class="text-center text-xs font-bold py-2 px-4" style="background:#FFFBEB;color:#B45309;">
+        ⚠️ التطبيق شغال دلوقتي في وضع محلي (بيانات هذا المتصفح فقط) — افتحه من داخل الشات عشان تتفعل المزامنة بين الأجهزة.
+      </div>
+    `}
+    <main class="min-h-[60vh]">${renderView()}</main>
+    ${renderFooter()}
+  `;
+  bindEvents();
+}
+
+function renderNavbar(){
+  const isAdmin = state.user?.role === "admin";
+  return `
+  <header class="sticky top-0 z-40 border-b" style="border-color:var(--brand-100); background:rgba(255,255,255,.92); backdrop-filter:blur(6px);">
+    <div class="mx-auto max-w-7xl flex items-center justify-between gap-4 px-4 py-3 sm:px-6">
+      <button data-nav="store" class="flex items-center gap-2 shrink-0">
+        <span class="flex h-10 w-10 items-center justify-center rounded-xl text-white font-display font-extrabold text-lg" style="background:var(--brand-500);">+</span>
+        <div class="text-right leading-tight">
+          <p class="font-display text-lg font-extrabold" style="color:var(--brand-700);">صيدلية مهران</p>
+          <p class="text-[11px] -mt-1" style="color:var(--brand-400);">صحتك أمانة في أيدينا</p>
+        </div>
+      </button>
+
+      <nav class="hidden md:flex items-center gap-6 text-sm font-bold" style="color:#4B5563;">
+        <button data-nav="store" class="hover:opacity-70">المتجر</button>
+        ${state.user && !isAdmin ? `<button data-nav="orders" class="hover:opacity-70">طلباتي</button>` : ""}
+        ${isAdmin ? `<button data-nav="admin-orders" class="hover:opacity-70">لوحة التحكم</button>` : ""}
+      </nav>
+
+      <div class="flex items-center gap-3">
+        <button data-nav="cart" class="relative flex h-10 w-10 items-center justify-center rounded-xl border" style="border-color:var(--brand-100);">
+          🛒
+          ${cartCount()>0 ? `<span class="absolute -top-2 -left-2 flex h-5 min-w-5 items-center justify-center rounded-full text-[11px] font-bold text-white px-1" style="background:var(--accent-500);">${cartCount()}</span>` : ""}
+        </button>
+        ${state.user ? `
+          <div class="hidden sm:flex items-center gap-2">
+            <span class="text-sm font-bold" style="color:var(--brand-700);">${esc(state.user.name)}</span>
+            <button id="logout-btn" class="btn-secondary !px-3 !py-2 text-xs">خروج</button>
+          </div>
+        ` : `<button data-nav="login" class="btn-primary !px-4 !py-2 text-xs">تسجيل الدخول</button>`}
+      </div>
+    </div>
+  </header>`;
+}
+
+function renderFooter(){
+  return `
+  <footer class="mt-16 text-white" style="background:var(--brand-700);">
+    <div class="mx-auto max-w-7xl px-4 py-10 sm:px-6 grid gap-8 sm:grid-cols-3">
+      <div>
+        <p class="font-display text-xl font-extrabold text-white">صيدلية مهران</p>
+        <p class="mt-2 text-sm text-white/70 leading-relaxed">نوفر لك الأدوية والمستلزمات الطبية بجودة موثوقة وتوصيل سريع لباب البيت.</p>
+      </div>
+      <div>
+        <p class="font-bold text-white mb-2">تواصل معنا</p>
+        <p class="text-sm text-white/70">هاتف: 01129643788</p>
+        <p class="text-sm text-white/70">مواعيد العمل: يومياً من 9 صباحاً حتى 12 منتصف الليل</p>
+      </div>
+      <div>
+        <p class="font-bold text-white mb-2">ملاحظة هامة</p>
+        <p class="text-sm text-white/70 leading-relaxed">بعض الأدوية تستلزم وصفة طبية. تأكد من مطابقة الجرعة لتعليمات الطبيب المعالج.</p>
+      </div>
+    </div>
+    <div class="border-t border-white/10 py-4 text-center text-xs text-white/50">© ${new Date().getFullYear()} صيدلية مهران. جميع الحقوق محفوظة.</div>
+  </footer>`;
+}
+
+function renderView(){
+  switch(state.view){
+    case "store": return renderStore();
+    case "login": return renderLogin();
+    case "register": return renderRegister();
+    case "product": return renderProduct();
+    case "cart": return renderCart();
+    case "checkout": return renderCheckout();
+    case "orders": return renderOrders();
+    case "admin-orders": return renderAdminOrders();
+    case "admin-products": return renderAdminProducts();
+    default: return renderStore();
+  }
+}
+
+function renderStore(){
+  const filtered = state.products.filter(p=>{
+    const matchesSearch = (p.name||"").toLowerCase().includes(state.search.toLowerCase());
+    const matchesCat = state.category==="الكل" || p.category===state.category;
+    return matchesSearch && matchesCat;
+  });
+
+  return `
+  <section class="text-white" style="background:linear-gradient(to left, var(--brand-600), var(--brand-500));">
+    <div class="mx-auto max-w-7xl px-4 py-12 sm:px-6 sm:py-16 grid gap-8 md:grid-cols-2 items-center">
+      <div>
+        <span class="inline-block rounded-full bg-white/15 px-3 py-1 text-xs font-bold">توصيل سريع لكل الأحياء</span>
+        <h1 class="font-display mt-4 text-3xl sm:text-4xl font-extrabold leading-tight">صيدلية مهران، صحتك أقرب من ما تتخيل</h1>
+        <p class="mt-3 text-white/90 leading-relaxed">تصفح آلاف المنتجات الطبية والعناية الشخصية، واطلب أونلاين بضغطة واحدة، مع تتبع فوري لحالة طلبك.</p>
+        <a href="#products" class="btn-accent inline-flex mt-6">تسوق الآن</a>
+      </div>
+      <div class="hidden md:flex justify-center text-[140px] leading-none">💊</div>
+    </div>
+  </section>
+
+  <section id="products" class="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+    <div class="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
+      <input id="search-input" value="${esc(state.search)}" placeholder="ابحث عن دواء أو منتج..." class="input-field sm:max-w-sm" />
+      <div class="flex flex-wrap gap-2">
+        ${["الكل",...CATEGORIES].map(c=>`
+          <button data-cat="${esc(c)}" class="rounded-full px-4 py-1.5 text-xs font-bold transition" style="${state.category===c ? 'background:var(--brand-500);color:#fff;' : 'background:var(--brand-50);color:var(--brand-600);'}">${esc(c)}</button>
+        `).join("")}
+      </div>
+    </div>
+
+    <div class="mt-8">
+      ${state.loadingProducts ? `
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+          ${Array.from({length:8}).map(()=>`<div class="card h-64" style="background:var(--brand-50);opacity:.5;"></div>`).join("")}
+        </div>
+      ` : filtered.length===0 ? `
+        <div class="py-20 text-center">
+          <p class="text-5xl mb-3">🔍</p>
+          <p class="font-bold" style="color:#6B7280;">لا توجد منتجات مطابقة لبحثك حالياً.</p>
+        </div>
+      ` : `
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+          ${filtered.map(renderProductCard).join("")}
+        </div>
+      `}
+    </div>
+  </section>`;
+}
+
+function renderProductCard(p){
+  const outOfStock = (p.stock ?? 0) <= 0;
+  return `
+  <div data-open-product="${p.id}" class="card group flex flex-col overflow-hidden cursor-pointer transition hover:-translate-y-0.5" style="hover:box-shadow:0 12px 30px rgba(11,92,86,.18);">
+    <div class="relative aspect-square w-full flex items-center justify-center overflow-hidden" style="background:var(--brand-50);">
+      ${p.image ? `<img src="${esc(p.image)}" alt="${esc(p.name)}" class="h-full w-full object-cover" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"/><div class="hidden h-full w-full items-center justify-center text-4xl">💊</div>` : `<div class="flex h-full w-full items-center justify-center text-4xl">💊</div>`}
+      ${outOfStock ? `<span class="absolute top-2 right-2 rounded-full bg-red-600 px-2 py-1 text-[11px] font-bold text-white">نفذت الكمية</span>` : ""}
+    </div>
+    <div class="flex flex-1 flex-col gap-1 p-3">
+      <h3 class="line-clamp-2 min-h-[2.5rem] text-sm font-bold">${esc(p.name)}</h3>
+      <p class="line-clamp-1 text-xs" style="color:#9CA3AF;">${esc(p.description||"")}</p>
+      <div class="mt-auto flex items-center justify-between pt-2">
+        <span class="font-display text-lg font-extrabold" style="color:var(--brand-600);">${p.price} ج.م</span>
+        <button data-add-cart="${p.id}" ${outOfStock?"disabled":""} class="btn-accent !px-3 !py-1.5 text-xs">أضف للسلة</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderLogin(){
+  return `
+  <div class="mx-auto flex min-h-[70vh] max-w-md flex-col justify-center px-4 py-12">
+    <div class="card p-6 sm:p-8 fade-in">
+      <div class="text-center mb-6">
+        <span class="text-4xl">💊</span>
+        <h1 class="font-display mt-2 text-2xl font-extrabold" style="color:var(--brand-700);">تسجيل الدخول</h1>
+        <p class="text-sm mt-1" style="color:#9CA3AF;">صيدلية مهران - أدخل بياناتك للمتابعة</p>
+      </div>
+      <form id="login-form" class="space-y-4">
+        <div>
+          <label class="mb-1 block text-sm font-bold" style="color:#4B5563;">الاسم الكامل</label>
+          <input required name="name" class="input-field" placeholder="مثال: أحمد محمد" />
+        </div>
+        <div>
+          <label class="mb-1 block text-sm font-bold" style="color:#4B5563;">رقم الهاتف</label>
+          <input required name="phone" type="tel" inputmode="numeric" class="input-field" placeholder="01xxxxxxxxx" />
+        </div>
+        <button type="submit" class="btn-primary w-full">دخول</button>
+      </form>
+      <p class="mt-6 text-center text-sm" style="color:#6B7280;">ليس لديك حساب؟ <button data-nav="register" class="font-bold" style="color:var(--brand-600);">إنشاء حساب جديد</button></p>
+    </div>
+  </div>`;
+}
+
+function renderRegister(){
+  return `
+  <div class="mx-auto flex min-h-[70vh] max-w-md flex-col justify-center px-4 py-12">
+    <div class="card p-6 sm:p-8 fade-in">
+      <div class="text-center mb-6">
+        <span class="text-4xl">💊</span>
+        <h1 class="font-display mt-2 text-2xl font-extrabold" style="color:var(--brand-700);">حساب جديد</h1>
+        <p class="text-sm mt-1" style="color:#9CA3AF;">انضم إلى صيدلية مهران في ثوانٍ</p>
+      </div>
+      <form id="register-form" class="space-y-4">
+        <div>
+          <label class="mb-1 block text-sm font-bold" style="color:#4B5563;">الاسم الكامل</label>
+          <input required name="name" class="input-field" placeholder="مثال: أحمد محمد" />
+        </div>
+        <div>
+          <label class="mb-1 block text-sm font-bold" style="color:#4B5563;">رقم الهاتف</label>
+          <input required name="phone" type="tel" inputmode="numeric" class="input-field" placeholder="01xxxxxxxxx" />
+        </div>
+        <button type="submit" class="btn-primary w-full">إنشاء الحساب</button>
+      </form>
+      <p class="mt-6 text-center text-sm" style="color:#6B7280;">لديك حساب بالفعل؟ <button data-nav="login" class="font-bold" style="color:var(--brand-600);">تسجيل الدخول</button></p>
+    </div>
+  </div>`;
+}
+
+function renderProduct(){
+  const p = state.products.find(x=>x.id===state.activeProductId);
+  if(!p){
+    return `<div class="mx-auto max-w-5xl px-4 py-16 text-center">
+      <p class="text-4xl mb-3">😕</p>
+      <p class="font-bold" style="color:#6B7280;">هذا المنتج لم يعد متاحاً.</p>
+      <button data-nav="store" class="btn-secondary mt-4">العودة للمتجر</button>
+    </div>`;
+  }
+  const outOfStock = (p.stock ?? 0) <= 0;
+  return `
+  <div class="mx-auto max-w-5xl px-4 py-10 sm:px-6 fade-in">
+    <div class="grid gap-8 md:grid-cols-2">
+      <div class="relative aspect-square w-full overflow-hidden rounded-3xl flex items-center justify-center" style="background:var(--brand-50);">
+        ${p.image ? `<img src="${esc(p.image)}" class="h-full w-full object-cover" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"/><div class="hidden h-full w-full items-center justify-center text-8xl">💊</div>` : `<div class="flex h-full w-full items-center justify-center text-8xl">💊</div>`}
+      </div>
+      <div>
+        ${p.category ? `<span class="inline-block rounded-full px-3 py-1 text-xs font-bold" style="background:var(--brand-50);color:var(--brand-600);">${esc(p.category)}</span>` : ""}
+        <h1 class="font-display mt-3 text-2xl font-extrabold">${esc(p.name)}</h1>
+        <p class="mt-3 text-sm leading-relaxed" style="color:#6B7280;">${esc(p.description||"")}</p>
+        <div class="mt-6 flex items-center gap-4">
+          <span class="font-display text-3xl font-extrabold" style="color:var(--brand-600);">${p.price} ج.م</span>
+          ${outOfStock ? `<span class="badge" style="background:#FEF2F2;color:#DC2626;">نفذت الكمية</span>` : `<span class="badge" style="background:#F0FDF4;color:#15803D;">متوفر (${p.stock} قطعة)</span>`}
+        </div>
+        ${!outOfStock ? `
+        <div class="mt-6 flex items-center gap-3">
+          <div class="flex items-center rounded-xl border" style="border-color:var(--brand-100);">
+            <button id="qty-minus" class="px-3 py-2 text-lg font-bold" style="color:var(--brand-600);">−</button>
+            <span id="qty-value" class="w-10 text-center font-bold">1</span>
+            <button id="qty-plus" class="px-3 py-2 text-lg font-bold" style="color:var(--brand-600);">+</button>
+          </div>
+          <button id="add-to-cart-detail" data-id="${p.id}" class="btn-accent flex-1">أضف إلى السلة</button>
+        </div>` : ""}
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderCart(){
+  if(state.cart.length===0){
+    return `<div class="mx-auto max-w-3xl px-4 py-20 text-center">
+      <p class="text-5xl mb-3">🛒</p>
+      <h1 class="font-display text-xl font-extrabold">سلتك فارغة</h1>
+      <p class="mt-2 text-sm" style="color:#9CA3AF;">تصفح المتجر وأضف منتجاتك المفضلة.</p>
+      <button data-nav="store" class="btn-primary mt-6">تصفح المنتجات</button>
+    </div>`;
+  }
+  return `
+  <div class="mx-auto max-w-4xl px-4 py-10 sm:px-6 fade-in">
+    <h1 class="font-display text-2xl font-extrabold mb-6" style="color:var(--brand-700);">سلة التسوق</h1>
+    <div class="space-y-3">
+      ${state.cart.map(item=>`
+        <div class="card flex items-center gap-4 p-3">
+          <div class="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl flex items-center justify-center" style="background:var(--brand-50);">
+            ${item.image ? `<img src="${esc(item.image)}" class="h-full w-full object-cover" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"/><div class="hidden h-full w-full items-center justify-center text-2xl">💊</div>` : `<div class="flex h-full w-full items-center justify-center text-2xl">💊</div>`}
+          </div>
+          <div class="flex-1 min-w-0">
+            <p class="font-bold line-clamp-1">${esc(item.name)}</p>
+            <p class="text-sm font-bold" style="color:var(--brand-600);">${item.price} ج.م</p>
+          </div>
+          <div class="flex items-center rounded-xl border" style="border-color:var(--brand-100);">
+            <button data-cart-minus="${item.id}" class="px-2 py-1 font-bold" style="color:var(--brand-600);">−</button>
+            <span class="w-8 text-center text-sm font-bold">${item.qty}</span>
+            <button data-cart-plus="${item.id}" class="px-2 py-1 font-bold" style="color:var(--brand-600);">+</button>
+          </div>
+          <button data-cart-remove="${item.id}" class="text-xs font-bold text-red-500 shrink-0">حذف</button>
+        </div>
+      `).join("")}
+    </div>
+    <div class="card mt-6 flex items-center justify-between p-4">
+      <span class="font-bold" style="color:#6B7280;">الإجمالي</span>
+      <span class="font-display text-2xl font-extrabold" style="color:var(--brand-700);">${cartTotal()} ج.م</span>
+    </div>
+    <button data-nav="checkout" class="btn-accent mt-4 w-full">متابعة الطلب</button>
+  </div>`;
+}
+
+function renderCheckout(){
+  if(!state.user){
+    return `<div class="mx-auto max-w-md px-4 py-20 text-center">
+      <p class="text-4xl mb-3">🔒</p>
+      <p class="font-bold" style="color:#6B7280;">يرجى تسجيل الدخول أولاً لإتمام الطلب.</p>
+      <button data-nav="login" class="btn-primary mt-4">تسجيل الدخول</button>
+    </div>`;
+  }
+  return `
+  <div class="mx-auto max-w-2xl px-4 py-10 sm:px-6 fade-in">
+    <h1 class="font-display text-2xl font-extrabold mb-6" style="color:var(--brand-700);">إتمام الطلب</h1>
+    <form id="checkout-form" class="card space-y-4 p-6">
+      <div>
+        <label class="mb-1 block text-sm font-bold" style="color:#4B5563;">الاسم</label>
+        <input value="${esc(state.user.name)}" disabled class="input-field" style="background:var(--brand-50);opacity:.7;" />
+      </div>
+      <div>
+        <label class="mb-1 block text-sm font-bold" style="color:#4B5563;">رقم الهاتف</label>
+        <input value="${esc(state.user.phone)}" disabled class="input-field" style="background:var(--brand-50);opacity:.7;" />
+      </div>
+      <div>
+        <label class="mb-1 block text-sm font-bold" style="color:#4B5563;">عنوان التوصيل *</label>
+        <textarea required name="address" class="input-field min-h-[80px]" placeholder="المحافظة، المدينة، الحي، وأقرب علامة مميزة"></textarea>
+      </div>
+      <div>
+        <label class="mb-1 block text-sm font-bold" style="color:#4B5563;">تحديد الموقع بدقة (اختياري، بيساعد في التوصيل)</label>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="use-location-btn" class="btn-secondary !px-4 !py-2 text-xs">📍 استخدم موقعي الحالي</button>
+          <span id="location-status" class="text-xs" style="color:#9CA3AF;">لم يتم تحديد الموقع بعد</span>
+        </div>
+        <input type="hidden" name="lat" id="loc-lat" />
+        <input type="hidden" name="lng" id="loc-lng" />
+      </div>
+      <div>
+        <label class="mb-1 block text-sm font-bold" style="color:#4B5563;">ملاحظات (اختياري)</label>
+        <textarea name="notes" class="input-field min-h-[60px]" placeholder="مثال: موعد استلام مفضل، وصفة طبية مرفقة..."></textarea>
+      </div>
+      <div class="flex items-center justify-between border-t pt-4" style="border-color:var(--brand-50);">
+        <span class="font-bold" style="color:#6B7280;">إجمالي الطلب</span>
+        <span class="font-display text-2xl font-extrabold" style="color:var(--brand-700);">${cartTotal()} ج.م</span>
+      </div>
+      <button type="submit" id="confirm-order-btn" class="btn-accent w-full">تأكيد الطلب</button>
+    </form>
+  </div>`;
+}
+
+function renderOrders(){
+  if(!state.user){
+    return `<div class="mx-auto max-w-md px-4 py-20 text-center">
+      <p class="text-4xl mb-3">🔒</p>
+      <p class="font-bold" style="color:#6B7280;">يرجى تسجيل الدخول لعرض طلباتك.</p>
+      <button data-nav="login" class="btn-primary mt-4">تسجيل الدخول</button>
+    </div>`;
+  }
+  const myOrders = state.orders.filter(o=>o.customerPhone===state.user.phone).sort((a,b)=>b.createdAt-a.createdAt);
+  return `
+  <div class="mx-auto max-w-4xl px-4 py-10 sm:px-6 fade-in">
+    <h1 class="font-display text-2xl font-extrabold mb-6" style="color:var(--brand-700);">طلباتي</h1>
+    ${myOrders.length===0 ? `
+      <div class="py-16 text-center">
+        <p class="text-4xl mb-3">📦</p>
+        <p class="font-bold" style="color:#9CA3AF;">لا توجد طلبات سابقة بعد.</p>
+      </div>
+    ` : `
+      <div class="space-y-4">
+        ${myOrders.map(order=>`
+          <div class="card p-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs" style="color:#9CA3AF;">${new Date(order.createdAt).toLocaleString("ar-EG")}</span>
+              <span class="badge" style="${STATUS_COLORS[order.status]||''}">${esc(order.status)}</span>
+            </div>
+            <div class="mt-3 divide-y" style="border-color:var(--brand-50);">
+              ${order.items.map(item=>`
+                <div class="flex items-center justify-between py-2 text-sm">
+                  <span style="color:#6B7280;">${esc(item.name)} × ${item.qty}</span>
+                  <span class="font-bold">${item.price*item.qty} ج.م</span>
+                </div>
+              `).join("")}
+            </div>
+            <div class="mt-3 flex items-center justify-between border-t pt-3" style="border-color:var(--brand-50);">
+              <span class="text-sm font-bold" style="color:#6B7280;">الإجمالي</span>
+              <span class="font-display text-lg font-extrabold" style="color:var(--brand-700);">${order.total} ج.م</span>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    `}
+  </div>`;
+}
+
+function renderAdminOrders(){
+  const revenue = state.orders.filter(o=>o.status!=="ملغي").reduce((s,o)=>s+(o.total||0),0);
+  const pending = state.orders.filter(o=>o.status==="قيد المراجعة").length;
+  const sorted = [...state.orders].sort((a,b)=>b.createdAt-a.createdAt);
+  const filtered = state._adminFilter && state._adminFilter!=="الكل" ? sorted.filter(o=>o.status===state._adminFilter) : sorted;
+
+  return `
+  <div class="mx-auto max-w-6xl px-4 py-10 sm:px-6 fade-in">
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+      <h1 class="font-display text-2xl font-extrabold" style="color:var(--brand-700);">لوحة تحكم المدير</h1>
+      <button data-nav="admin-products" class="btn-primary">إدارة المنتجات</button>
+    </div>
+    <div class="grid gap-4 sm:grid-cols-3 mb-8">
+      <div class="card p-4"><p class="text-xs font-bold" style="color:#9CA3AF;">إجمالي الطلبات</p><p class="font-display text-2xl font-extrabold" style="color:var(--brand-700);">${state.orders.length}</p></div>
+      <div class="card p-4"><p class="text-xs font-bold" style="color:#9CA3AF;">قيد المراجعة</p><p class="font-display text-2xl font-extrabold" style="color:var(--accent-500);">${pending}</p></div>
+      <div class="card p-4"><p class="text-xs font-bold" style="color:#9CA3AF;">إجمالي الإيرادات</p><p class="font-display text-2xl font-extrabold" style="color:#16A34A;">${revenue} ج.م</p></div>
+    </div>
+    <div class="flex flex-wrap gap-2 mb-4">
+      ${["الكل",...STATUS_OPTIONS].map(s=>`
+        <button data-admin-filter="${esc(s)}" class="rounded-full px-4 py-1.5 text-xs font-bold" style="${(state._adminFilter||'الكل')===s ? 'background:var(--brand-500);color:#fff;' : 'background:var(--brand-50);color:var(--brand-600);'}">${esc(s)}</button>
+      `).join("")}
+    </div>
+    ${filtered.length===0 ? `<div class="text-center py-16" style="color:#9CA3AF;">لا توجد طلبات في هذا التصنيف.</div>` : `
+      <div class="space-y-4">
+        ${filtered.map(order=>`
+          <div class="card p-4">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p class="font-bold">${esc(order.customerName)}</p>
+                <p class="text-xs" style="color:#9CA3AF;">${esc(order.customerPhone)}</p>
+                <p class="text-xs mt-1" style="color:#9CA3AF;">${esc(order.address)}</p>
+                ${order.location ? `<a href="https://www.google.com/maps?q=${order.location.lat},${order.location.lng}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 mt-1 text-xs font-bold" style="color:var(--brand-600);">📍 عرض الموقع الدقيق على الخريطة</a>` : ""}
+                ${order.notes ? `<p class="text-xs mt-1" style="color:var(--brand-600);">ملاحظات: ${esc(order.notes)}</p>` : ""}
+              </div>
+              <select data-order-status="${order.id}" class="rounded-lg border px-3 py-1.5 text-xs font-bold" style="border-color:var(--brand-100);">
+                ${STATUS_OPTIONS.map(s=>`<option value="${esc(s)}" ${order.status===s?"selected":""}>${esc(s)}</option>`).join("")}
+              </select>
+            </div>
+            <div class="mt-3 divide-y border-t pt-2" style="border-color:var(--brand-50);">
+              ${order.items.map(item=>`
+                <div class="flex items-center justify-between py-1.5 text-sm">
+                  <span style="color:#6B7280;">${esc(item.name)} × ${item.qty}</span>
+                  <span class="font-bold">${item.price*item.qty} ج.م</span>
+                </div>
+              `).join("")}
+            </div>
+            <div class="mt-2 flex items-center justify-between pt-2">
+              <span class="text-xs" style="color:#9CA3AF;">${new Date(order.createdAt).toLocaleString("ar-EG")}</span>
+              <span class="font-display text-lg font-extrabold" style="color:var(--brand-700);">${order.total} ج.م</span>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    `}
+  </div>`;
+}
+
+function renderAdminProducts(){
+  const editing = state.products.find(p=>p.id===state.editingProductId);
+  const f = state._productForm || { name:"", description:"", price:"", stock:"", category:CATEGORIES[0], image:"" };
+
+  return `
+  <div class="mx-auto max-w-6xl px-4 py-10 sm:px-6 fade-in">
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+      <h1 class="font-display text-2xl font-extrabold" style="color:var(--brand-700);">إدارة المنتجات</h1>
+      <button data-nav="admin-orders" class="btn-secondary">عرض الطلبات</button>
+    </div>
+    <div class="grid gap-8 lg:grid-cols-[380px_1fr]">
+      <form id="product-form" class="card h-fit space-y-4 p-6">
+        <h2 class="font-bold">${editing ? "تعديل منتج" : "إضافة منتج جديد"}</h2>
+        <div><label class="mb-1 block text-xs font-bold" style="color:#6B7280;">اسم المنتج *</label>
+          <input required name="name" value="${esc(f.name)}" class="input-field" /></div>
+        <div><label class="mb-1 block text-xs font-bold" style="color:#6B7280;">الوصف</label>
+          <textarea name="description" class="input-field min-h-[70px]">${esc(f.description)}</textarea></div>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="mb-1 block text-xs font-bold" style="color:#6B7280;">السعر (ج.م) *</label>
+            <input required type="number" min="0" step="0.01" name="price" value="${esc(f.price)}" class="input-field" /></div>
+          <div><label class="mb-1 block text-xs font-bold" style="color:#6B7280;">الكمية *</label>
+            <input required type="number" min="0" name="stock" value="${esc(f.stock)}" class="input-field" /></div>
+        </div>
+        <div><label class="mb-1 block text-xs font-bold" style="color:#6B7280;">التصنيف</label>
+          <select name="category" class="input-field">
+            ${CATEGORIES.map(c=>`<option value="${esc(c)}" ${f.category===c?"selected":""}>${esc(c)}</option>`).join("")}
+          </select></div>
+        <div><label class="mb-1 block text-xs font-bold" style="color:#6B7280;">رابط صورة المنتج (URL)</label>
+          <input name="image" value="${esc(f.image)}" class="input-field" placeholder="https://..." />
+          <p class="mt-1 text-[11px]" style="color:#9CA3AF;">الصق رابط صورة من الإنترنت (لا يدعم رفع ملفات محلية في هذه النسخة التجريبية)</p>
+        </div>
+        <div class="flex gap-2">
+          <button type="submit" class="btn-primary flex-1">${editing ? "حفظ التعديلات" : "إضافة المنتج"}</button>
+          ${editing ? `<button type="button" id="cancel-edit" class="btn-secondary">إلغاء</button>` : ""}
+        </div>
+      </form>
+      <div>
+        ${state.products.length===0 ? `<div class="text-center py-16" style="color:#9CA3AF;">لا توجد منتجات بعد. أضف أول منتج!</div>` : `
+          <div class="space-y-3">
+            ${state.products.map(p=>`
+              <div class="card flex items-center gap-4 p-3">
+                <div class="relative h-16 w-16 shrink-0 overflow-hidden rounded-lg flex items-center justify-center" style="background:var(--brand-50);">
+                  ${p.image ? `<img src="${esc(p.image)}" class="h-full w-full object-cover" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"/><div class="hidden h-full w-full items-center justify-center text-xl">💊</div>` : `<div class="flex h-full w-full items-center justify-center text-xl">💊</div>`}
+                </div>
+                <div class="flex-1 min-w-0">
+                  <p class="font-bold line-clamp-1">${esc(p.name)}</p>
+                  <p class="text-xs" style="color:#9CA3AF;">${esc(p.category||"")}</p>
+                  <p class="text-xs mt-0.5"><span class="font-bold" style="color:var(--brand-600);">${p.price} ج.م</span><span style="color:#D1D5DB;"> · الكمية: ${p.stock}</span></p>
+                </div>
+                <div class="flex flex-col gap-1 shrink-0">
+                  <button data-edit-product="${p.id}" class="btn-secondary !px-3 !py-1 text-xs">تعديل</button>
+                  <button data-delete-product="${p.id}" class="rounded-xl border border-red-200 px-3 py-1 text-xs font-bold text-red-600">حذف</button>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        `}
+      </div>
+    </div>
+  </div>`;
+}
+
+/* ============================== EVENTS ============================== */
+function bindEvents(){
+  document.querySelectorAll("[data-nav]").forEach(el=>{
+    el.addEventListener("click", ()=>{
+      const view = el.getAttribute("data-nav");
+      if((view==="orders"||view==="checkout") && !state.user){ go("login"); return; }
+      if(view.startsWith("admin") && state.user?.role!=="admin"){ go("store"); return; }
+      go(view);
+    });
+  });
+
+  const logoutBtn = document.getElementById("logout-btn");
+  if(logoutBtn) logoutBtn.addEventListener("click", async ()=>{
+    state.user = null;
+    await persistSession();
+    toast("تم تسجيل الخروج");
+    go("store");
+  });
+
+  // Search & category (store)
+  const searchInput = document.getElementById("search-input");
+  if(searchInput){
+    searchInput.addEventListener("input", (e)=>{ state.search = e.target.value; render(); document.getElementById("search-input").focus(); document.getElementById("search-input").selectionStart = document.getElementById("search-input").value.length; });
+  }
+  document.querySelectorAll("[data-cat]").forEach(el=>{
+    el.addEventListener("click", ()=>{ state.category = el.getAttribute("data-cat"); render(); });
+  });
+
+  // Product card open + add to cart
+  document.querySelectorAll("[data-open-product]").forEach(el=>{
+    el.addEventListener("click", ()=>{ state.activeProductId = el.getAttribute("data-open-product"); go("product"); });
+  });
+  document.querySelectorAll("[data-add-cart]").forEach(el=>{
+    el.addEventListener("click", (e)=>{
+      e.stopPropagation();
+      const id = el.getAttribute("data-add-cart");
+      const p = state.products.find(x=>x.id===id);
+      if(p){ addToCart(p,1); toast(`تمت إضافة "${p.name}" إلى السلة`); render(); }
+    });
+  });
+
+  // Product detail qty + add
+  const qtyMinus = document.getElementById("qty-minus");
+  const qtyPlus = document.getElementById("qty-plus");
+  const qtyValue = document.getElementById("qty-value");
+  if(qtyMinus && qtyValue) qtyMinus.addEventListener("click", ()=>{ qtyValue.textContent = Math.max(1, parseInt(qtyValue.textContent)-1); });
+  if(qtyPlus && qtyValue) qtyPlus.addEventListener("click", ()=>{
+    const p = state.products.find(x=>x.id===state.activeProductId);
+    qtyValue.textContent = Math.min(p?.stock??999, parseInt(qtyValue.textContent)+1);
+  });
+  const addDetailBtn = document.getElementById("add-to-cart-detail");
+  if(addDetailBtn) addDetailBtn.addEventListener("click", ()=>{
+    const p = state.products.find(x=>x.id===addDetailBtn.getAttribute("data-id"));
+    const qty = parseInt(document.getElementById("qty-value").textContent);
+    if(p){ addToCart(p, qty); toast(`تمت إضافة ${qty} × "${p.name}" إلى السلة`); render(); }
+  });
+
+  // Cart controls
+  document.querySelectorAll("[data-cart-minus]").forEach(el=>el.addEventListener("click", ()=>{
+    const id = el.getAttribute("data-cart-minus");
+    const item = state.cart.find(i=>i.id===id);
+    if(item){ item.qty--; if(item.qty<=0) state.cart = state.cart.filter(i=>i.id!==id); render(); }
+  }));
+  document.querySelectorAll("[data-cart-plus]").forEach(el=>el.addEventListener("click", ()=>{
+    const id = el.getAttribute("data-cart-plus");
+    const item = state.cart.find(i=>i.id===id);
+    if(item){ item.qty = Math.min(item.stock??999, item.qty+1); render(); }
+  }));
+  document.querySelectorAll("[data-cart-remove]").forEach(el=>el.addEventListener("click", ()=>{
+    state.cart = state.cart.filter(i=>i.id!==el.getAttribute("data-cart-remove"));
+    render();
+  }));
+
+  // Login form
+  const loginForm = document.getElementById("login-form");
+  if(loginForm) loginForm.addEventListener("submit", async (e)=>{
+    e.preventDefault();
+    const fd = new FormData(loginForm);
+    try{
+      const u = await loginUser(fd.get("name"), fd.get("phone"));
+      state.user = u;
+      await persistSession();
+      toast(`أهلاً بك، ${u.name}`);
+      go(u.role==="admin" ? "admin-orders" : "store");
+    }catch(err){ toast(err.message, "error"); }
+  });
+
+  // Register form
+  const registerForm = document.getElementById("register-form");
+  if(registerForm) registerForm.addEventListener("submit", async (e)=>{
+    e.preventDefault();
+    const fd = new FormData(registerForm);
+    try{
+      const u = await registerUser(fd.get("name"), fd.get("phone"));
+      state.user = u;
+      await persistSession();
+      toast(u.role==="admin" ? "تم إنشاء حساب المدير بنجاح" : "تم إنشاء حسابك بنجاح");
+      go(u.role==="admin" ? "admin-orders" : "store");
+    }catch(err){ toast(err.message, "error"); }
+  });
+
+  // زرار تحديد الموقع الجغرافي في صفحة إتمام الطلب
+  const useLocationBtn = document.getElementById("use-location-btn");
+  if(useLocationBtn) useLocationBtn.addEventListener("click", ()=>{
+    const status = document.getElementById("location-status");
+    if(!navigator.geolocation){
+      status.textContent = "المتصفح لا يدعم تحديد الموقع";
+      status.style.color = "#DC2626";
+      return;
+    }
+    status.textContent = "جارِ تحديد الموقع...";
+    status.style.color = "#9CA3AF";
+    navigator.geolocation.getCurrentPosition(
+      (pos)=>{
+        document.getElementById("loc-lat").value = pos.coords.latitude;
+        document.getElementById("loc-lng").value = pos.coords.longitude;
+        status.textContent = "✅ تم تحديد موقعك بنجاح";
+        status.style.color = "#16A34A";
+      },
+      ()=>{
+        status.textContent = "تعذر الوصول للموقع، تأكد من إذن الموقع في المتصفح";
+        status.style.color = "#DC2626";
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  });
+
+  // Checkout form
+  const checkoutForm = document.getElementById("checkout-form");
+  if(checkoutForm) checkoutForm.addEventListener("submit", async (e)=>{
+    e.preventDefault();
+    const btn = document.getElementById("confirm-order-btn");
+    btn.disabled = true; btn.textContent = "جارِ إرسال الطلب...";
+    const fd = new FormData(checkoutForm);
+    try{
+      await loadProducts(); // تأكد من أحدث بيانات المخزون قبل الحجز
+      for(const item of state.cart){
+        const p = state.products.find(x=>x.id===item.id);
+        if(!p) throw new Error(`المنتج "${item.name}" لم يعد متوفراً`);
+        if((p.stock??0) < item.qty) throw new Error(`الكمية المتاحة من "${item.name}" غير كافية`);
+      }
+      state.products = state.products.map(p=>{
+        const item = state.cart.find(i=>i.id===p.id);
+        return item ? {...p, stock: p.stock - item.qty} : p;
+      });
+      await saveProducts();
+
+      const lat = fd.get("lat");
+      const lng = fd.get("lng");
+      const order = {
+        id: "ord_" + Date.now() + "_" + Math.random().toString(36).slice(2,7),
+        customerName: state.user.name,
+        customerPhone: state.user.phone,
+        address: fd.get("address").trim(),
+        notes: (fd.get("notes")||"").trim(),
+        location: (lat && lng) ? { lat: Number(lat), lng: Number(lng) } : null,
+        items: state.cart.map(i=>({id:i.id,name:i.name,price:i.price,qty:i.qty})),
+        total: cartTotal(),
+        status: "قيد المراجعة",
+        createdAt: Date.now()
+      };
+      await loadOrders();
+      state.orders.push(order);
+      await saveOrders();
+
+      state.cart = [];
+      toast("تم استلام طلبك بنجاح! سنتواصل معك قريباً.");
+      go("orders");
+    }catch(err){
+      toast(err.message || "حدث خطأ أثناء إرسال الطلب", "error");
+      btn.disabled = false; btn.textContent = "تأكيد الطلب";
+    }
+  });
+
+  // Admin order filter
+  document.querySelectorAll("[data-admin-filter]").forEach(el=>{
+    el.addEventListener("click", ()=>{ state._adminFilter = el.getAttribute("data-admin-filter"); render(); });
+  });
+  // Admin order status change
+  document.querySelectorAll("[data-order-status]").forEach(el=>{
+    el.addEventListener("change", async ()=>{
+      const id = el.getAttribute("data-order-status");
+      await loadOrders();
+      const order = state.orders.find(o=>o.id===id);
+      if(order){ order.status = el.value; await saveOrders(); toast("تم تحديث حالة الطلب"); render(); }
+    });
+  });
+
+  // Admin product form
+  const productForm = document.getElementById("product-form");
+  if(productForm){
+    productForm.querySelectorAll("input,textarea,select").forEach(inp=>{
+      inp.addEventListener("input", ()=>{
+        state._productForm = state._productForm || {};
+        state._productForm[inp.name] = inp.value;
+      });
+    });
+    productForm.addEventListener("submit", async (e)=>{
+      e.preventDefault();
+      const fd = new FormData(productForm);
+      const name = fd.get("name").trim();
+      const price = fd.get("price");
+      const stock = fd.get("stock");
+      if(!name || price==="" || stock===""){ toast("يرجى تعبئة الاسم والسعر والكمية", "error"); return; }
+      const payload = {
+        name, description: fd.get("description").trim(),
+        price: Number(price), stock: Number(stock),
+        category: fd.get("category"), image: fd.get("image").trim()
+      };
+      await loadProducts();
+      if(state.editingProductId){
+        state.products = state.products.map(p=>p.id===state.editingProductId ? {...p, ...payload} : p);
+        toast("تم تحديث المنتج بنجاح");
+      }else{
+        state.products.push({ id: "prod_"+Date.now()+"_"+Math.random().toString(36).slice(2,7), ...payload, createdAt: Date.now() });
+        toast("تمت إضافة المنتج بنجاح");
+      }
+      await saveProducts();
+      state.editingProductId = null;
+      state._productForm = null;
+      render();
+    });
+  }
+  const cancelEdit = document.getElementById("cancel-edit");
+  if(cancelEdit) cancelEdit.addEventListener("click", ()=>{ state.editingProductId=null; state._productForm=null; render(); });
+
+  document.querySelectorAll("[data-edit-product]").forEach(el=>{
+    el.addEventListener("click", ()=>{
+      const p = state.products.find(x=>x.id===el.getAttribute("data-edit-product"));
+      state.editingProductId = p.id;
+      state._productForm = { name:p.name, description:p.description||"", price:p.price, stock:p.stock, category:p.category, image:p.image||"" };
+      render();
+      window.scrollTo({top:0,behavior:"smooth"});
+    });
+  });
+  document.querySelectorAll("[data-delete-product]").forEach(el=>{
+    el.addEventListener("click", async ()=>{
+      if(!confirm("هل أنت متأكد من حذف هذا المنتج؟")) return;
+      const id = el.getAttribute("data-delete-product");
+      await loadProducts();
+      state.products = state.products.filter(p=>p.id!==id);
+      await saveProducts();
+      toast("تم حذف المنتج");
+      render();
+    });
+  });
+}
+
+/* ============================== INIT ============================== */
+async function init(){
+  await restoreSession();
+  await loadProducts();
+  await loadOrders();
+  render();
+}
+init();
+</script>
+</body>
+</html>
